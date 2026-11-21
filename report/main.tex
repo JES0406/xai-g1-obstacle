@@ -23,16 +23,73 @@
 % Length: 5-6 pages recommended, 8 maximum.
 
 \section{Introduction}\label{sec:intro}
-\writehere{Problem: a PPO policy~\cite{schulman2017ppo} steers a Unitree G1 around boxes from a 64$\times$64 camera, on top of a frozen walking policy. Motivation and stakeholder: the person who decides the sim-to-real step needs to know whether the network avoids obstacles or a shortcut. State the research questions. ($\approx$0.5 page)}
+In the current times, big LLM and diffusion models prime over image and text generation but it is physical AI, specially applied on robotics, the most revolutionary of them. These robots are either programed via trayectories or, and what this project is about, Reinforcement Learning (RL).
+
+In the following project we are going to apply and analyze the results of several Explainable AI (XAI) methods such as occlusion, GradCAM or Integrated Gradients (IG) on one such model. Specifically we will apply them to a model trained with Deep Reinforcement Learning (DRL) whose objective is to modify the movement command to autonomouslly avoid obstacles on the G1 humanoid robot~\cite{unitree_g1}. This robot has 29 degrees of freedom (DoF) and a head RGB camera.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.6\linewidth]{g1_boxes_third_person.png}
+  \caption{The Unitree G1 walking towards the boxes in an evaluation episode (third-person view). Yellow arrow: command the walking policy follows; white arrow: the user's command.}
+  \label{fig:g1}
+\end{figure}
+
+This model consist of a Convolutional Neural network (CNN) that modifies the velocity command given to a pretrained walking Neural network (NNet), which is the one that moves the 29 joints.
+Given $c$ the velocity command (forward, sideways and turning speed) set by the user, and the image captured by the robot together with a small state vector (commanded speed, heading and previous correction) as the inputs of the CNN, we have:
+\begin{equation}
+  c_{\mathrm{final}} = c + \delta c_{\mathrm{cnn}}(\mathrm{image}, \mathrm{state})
+  \label{eq:command}
+\end{equation}
+
+During training, the model was trained on a low-variety environment since all boxes, skybox and floor are kept the same color and a single fixed light always casts the same shadows, fact that might indicate that in pressence of other conditions the model might underperform.
+
+During this project we will study the images regions that drive the $\delta c_{\mathrm{cnn}}$, if they prompt braking, sidsteping and if they coincide with those regions which we as human would interpret as dangerous.
 
 \section{Data and methods}\label{sec:methods}
 \subsection{Environment, model and rollout dataset}
-\writehere{Dataset description: origin, link, size, types, preprocessing (data/README.md has every number). Model: NatureCNN + state MLP, outputs a residual on the velocity command, clip and EMA outside the network~\cite{raffin2021sb3,todorov2012mujoco,menagerie2022}. Protocol: validation seeds, Test-ID, Test-ID-0, three OOD looks, baselines; why there is no Train-ID.}
+The enviroment we set our experiments on consists of a Unitree G1 humanoid robot, taken from MuJocO Menagerie and set on its simulator. We define the problem, and therefore the one the AI model must learn to solve, consists of a 20s episode where the user sets a speed between 0.5 and 1.0 m/s and 0-30 red boxes placed at random that act as the obstacles to avoid. We count an epissode as successfull if withing the 20s the robot neither hits a box nor falls and it covers at least 50\% of the distance the commanded speed would have covered.
+
+Having this statement, it was decided to use two stacked policeis. A fully functioning frozen policy that given a velocity command $(v_x, v_y, \mathrm{yaw})$ converts it to joint movement together with a CNN \textcolor{red}{[TO DECIDE: drawing of the CNN]} that reads the 64x64 RGB image together with a 6-number state (commanded speed, sine and cosine of the heading, previous action) and outputs corrections to $v_x$, $v_y$ and yaw. The whole network (CNN and the two heads) has 439 207 parameters and was trained with PPO~\cite{schulman2017ppo} in Stable-Baselines3~\cite{raffin2021sb3}. Its output is a residual on the user's command: it is clipped to $[-1, 1]$, scaled by $R = (0.5, 0.5, 1.0)$, smoothed with an exponential moving average and added to the command $(v, 0, 0)$:
+\begin{equation}
+  c_t = (v, 0, 0) + r_t, \quad r_t = r_{t-1} + 0.5\,\big(R \odot \mathrm{clip}(\mu_t) - r_{t-1}\big)
+  \label{eq:residual}
+\end{equation}
+
+We therefore treat the object to explain as a multimodal regression model (image + state $\rightarrow$ continuous command correction) that acts in closed loop.
+
+\paragraph{Dataset}
+When it comes to defining what a dataset is defied with differs on traditional train-eval-test splits. This is specially true in reinforcement learning, where there is no fixed dataset: the simulator generates the data, and the layouts seen in training cannot be rebuilt. What we chose that splited these are different seeds that constitute validation, test and out of distribution (OOD) samples. \emph{Validation} uses seeds 1000--1019, already used during development, with 0/10/20/30 boxes. \emph{Test-ID} uses seeds from 2000 never seen before, 100 episodes for each of 10, 20 and 30 boxes; \emph{Test-ID-0} reuses them without boxes to measure what the policy does when there is nothing to avoid. Three \emph{out-of-distribution} (OOD) sets keep the Test-ID seeds and change defining featureres that might affect how the CNN behaives including blue boxes, a warm floor tint, and different lighting.
+
+We will usethe pretrained walker alone (no CNN correction) as a baseline, together with the policy fed a black or random-noise image as input. We sampled all data in simulation so no external dataset was employed, we logged state, raw action, velocity command, applied action, distance to the nearest obstacle and the robot pose step by step and the pox positions, sizes and outcome at episode end. We saved the camera output in every step of 20 episodes per set, leaving us with a 1330 episodes, including 120 episodes with images, containing 22740 images that have been published in the repository. \textcolor{red}{[TO DECIDE: dataset preprocessing (only the network's own: image divided by 255, channels first; state not normalised) and repository link, both required by the assignment]}
 
 \input{tables/evaluation}
 
 \subsection{Explanation methods}
-\writehere{Outputs explained (raw $\mu_{vx}$, $\mu_{vy}$, $V$; orientation $s=-\mu$). Global: group permutation importance and IG aggregated by input group. Local: Grad-CAM~\cite{selvaraju2017gradcam} (conv3, conv2), Integrated Gradients~\cite{sundararajan2017axiomatic} (black and blur baselines), occlusion; Captum~\cite{kokhlikyan2020captum}. Localisation q\textsubscript{RRA}~\cite{arras2020clevrxai}. Sanity checks: randomisation~\cite{adebayo2018sanity}, ROAD~\cite{rong2022road}, agreement, q\textsubscript{LLE}/q\textsubscript{AS}~\cite{alvarezmelis2018robustness,yeh2019infidelity}, behaviour test. ($\approx$1.5 pages with 2.1)}
+Having the set of rules and pre-built models arranged, comes the decision on what XAI methods to use.
+
+On starters, the focus of our study consist of three measurements: raw action mean before the clip and the EMA ($\mu_{vx}$, $\mu_{vy}$) and the critic's value $V$. This is mainly due to dodging appearinga in two forms: braking ($\mu_{vx}$ drops) and reducing a constant push to the left that the policy applies all the time ($\mu_{vy} > 0$). Because some methods only shows positive evidence and $\mu_{vy}$ hardly ever changes sign, every map explains an oriented scalar: $s = -\mu_{vx}$ (evidence for braking) and $s = -\mu_{vy}$ (evidence for reducing the push).
+
+We divide the methods used in:
+
+\paragraph{Global}
+These methods aim to explain the overall behaivour accross the whole dataset reather than a single data point.
+
+On this type we decided to use: Group permutation importance, where one input group (image, user speed, heading, previous action) is replaced by the same group taken from a frame of another episode, and we measure the mean change of each output relative to its standard deviationover several permutation. This grouped approach ensures non credible circustances are less likelly to occur and thus less likelly to skew the results. Integrated Gradients by input group in which we study the share of the absolute IG attribution that goes to the image rather than the state, on 1757 frames stratified by distance to the nearest box.
+
+\paragraph{Local}
+These methods focus on the change in output of a sp\`ecific sample and average it on several of them. This types of explanation indicate how would something change in a region of the space but not how it is affected in a general way.
+
+For this project we chose: Grad-CAM~\cite{selvaraju2017gradcam} on the last two convolutions, IG~\cite{sundararajan2017axiomatic} with a black and a blurred baseline image and occlusion with an 8$\times$8 patch filled with the mean colour, all implemented using Captum~\cite{kokhlikyan2020captum}. Frames are chosen automatically picking characteristic situations: just before braking, mid-avoidance, with no box in view, and just before a hit.
+
+\paragraph{Localization}
+These methods study where in an input, the 64x64 image in this case, does a model put special focus to make a prediction.
+
+In this family we used q\textsubscript{RRA}~\cite{arras2020clevrxai}, that computes the fraction of the map's top-$|s|$ pixels that fall inside the box mask $s$; a random map scores $|s|/d$, so we report the ratio to that chance level.
+
+\paragraph{Sanity checks}
+Finaly we need to evasuluate how \emph{good} an explanation is. Sanity checks evaluate if the explanation used really depends on both the model and input used rather than only one or even noise.
+
+For that we used a variety of methods: Cascading parameter randomisation~\cite{adebayo2018sanity} taking the Spearman coefficient and Structural Similarity Index Measure (SSIM) between original and randomised maps; remove and debias ROAD~\cite{rong2022road}, which removes the top-$p$\,\% pixels and uses a noisy linear imputation and measures $|\Delta s|$ relative to its standard deviation were a higher area under the curve means a more faithful ranking; agreement between methods, the simplest form of evaluation; Local Lipschitz estimale (q\textsubscript{LLE})~\cite{alvarezmelis2018robustness} and Average Sensitivity (q\textsubscript{AS})~\cite{yeh2019infidelity} under noise and brightness changes, keeping only perturbations that move the output by less than 0.1 standard deviations; and 1-pixel shifts, reported apart. Finally, a behaviour test in simulation where in every step of whole episode, the top-10\,\% Grad-CAM pixels are hidden before the policy sees the image, against a control that hides a region of the same shape elsewhere to compare if the selected region actually affects the overall outcome.
 
 \section{Results}\label{sec:results}
 \begin{figure}[t]
