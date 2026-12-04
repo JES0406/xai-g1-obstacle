@@ -1,0 +1,16 @@
+\begin{table}[t]
+\centering\small
+\caption{Group permutation importance: mean $|\Delta\,\mathrm{output}|$ when the group is permuted, divided by the output's standard deviation (7823 Test-ID frames, 10 repeats). An output that depends only on the permuted group would reach $\approx 2/\sqrt{\pi} \approx 1.13$.}
+\label{tab:pfi}
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
+\begin{tabular}{lrrr}
+\toprule
+Input group & $\mu_{vx}$ & $\mu_{vy}$ & $V$ \\
+\midrule
+Image & 0.85 & 1.05 & 0.57 \\
+Commanded speed & 0.02 & 0.02 & 0.57 \\
+Heading & 0.01 & 0.18 & 0.21 \\
+Previous action & 0.15 & 0.05 & 0.02 \\
+\bottomrule
+\end{tabular}}
+\end{table}

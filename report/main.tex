@@ -20,12 +20,12 @@
 \begin{document}
 \maketitle
 
-% Length: 5-6 pages recommended, 8 maximum.
+% Length (body, before the references): aim 10 pages, strict maximum 12. The Annex does not count.
 
 \section{Introduction}\label{sec:intro}
-In the current times, big LLM and diffusion models prime over image and text generation but it is physical AI, specially applied on robotics, the most revolutionary of them. These robots are either programed via trayectories or, and what this project is about, Reinforcement Learning (RL).
+In the current times, big LLM and diffusion models prime over image and text generation but it is physical AI, specially applied on robotics, the most revolutionary of them. These robots are either programmed via trajectories or, and what this project is about, Reinforcement Learning (RL).
 
-In the following project we are going to apply and analyze the results of several Explainable AI (XAI) methods such as occlusion, GradCAM or Integrated Gradients (IG) on one such model. Specifically we will apply them to a model trained with Deep Reinforcement Learning (DRL) whose objective is to modify the movement command to autonomouslly avoid obstacles on the G1 humanoid robot~\cite{unitree_g1}. This robot has 29 degrees of freedom (DoF) and a head RGB camera.
+In the following project we are going to apply and analyze the results of several Explainable AI (XAI) methods such as occlusion, Grad-CAM or Integrated Gradients (IG) on one such model. Specifically we will apply them to a model trained with Deep Reinforcement Learning (DRL) whose objective is to modify the movement command to autonomously avoid obstacles on the G1 humanoid robot~\cite{unitree_g1}. This robot has 29 degrees of freedom (DoF) and a head RGB camera.
 
 \begin{figure}[t]
   \centering
@@ -41,43 +41,48 @@ Given $c$ the velocity command (forward, sideways and turning speed) set by the 
   \label{eq:command}
 \end{equation}
 
-During training, the model was trained on a low-variety environment since all boxes, skybox and floor are kept the same color and a single fixed light always casts the same shadows, fact that might indicate that in pressence of other conditions the model might underperform.
+During training, the model was trained on a low-variety environment since all boxes, skybox and floor are kept the same color and a single fixed light always casts the same shadows, fact that might indicate that in presence of other conditions the model might underperform.
 
-During this project we will study the images regions that drive the $\delta c_{\mathrm{cnn}}$, if they prompt braking, sidsteping and if they coincide with those regions which we as human would interpret as dangerous.
+During this project we will study the images regions that drive the $\delta c_{\mathrm{cnn}}$, if they prompt braking, sidestepping and if they coincide with those regions which we as human would interpret as dangerous.
 
 \section{Data and methods}\label{sec:methods}
 \subsection{Environment, model and rollout dataset}
-The enviroment we set our experiments on consists of a Unitree G1 humanoid robot, taken from MuJocO Menagerie and set on its simulator. We define the problem, and therefore the one the AI model must learn to solve, consists of a 20s episode where the user sets a speed between 0.5 and 1.0 m/s and 0-30 red boxes placed at random that act as the obstacles to avoid. We count an epissode as successfull if withing the 20s the robot neither hits a box nor falls and it covers at least 50\% of the distance the commanded speed would have covered.
+The environment we set our experiments on consists of a Unitree G1 humanoid robot, taken from MuJoCo Menagerie and set on its simulator. We define the problem, and therefore the one the AI model must learn to solve, consists of a 20s episode where the user sets a speed between 0.5 and 1.0 m/s and 0-30 red boxes placed at random that act as the obstacles to avoid. We count an episode as successful if within the 20s the robot neither hits a box nor falls and it covers at least 50\% of the distance the commanded speed would have covered.
 
-Having this statement, it was decided to use two stacked policeis. A fully functioning frozen policy that given a velocity command $(v_x, v_y, \mathrm{yaw})$ converts it to joint movement together with a CNN \textcolor{red}{[TO DECIDE: drawing of the CNN]} that reads the 64x64 RGB image together with a 6-number state (commanded speed, sine and cosine of the heading, previous action) and outputs corrections to $v_x$, $v_y$ and yaw. The whole network (CNN and the two heads) has 439 207 parameters and was trained with PPO~\cite{schulman2017ppo} in Stable-Baselines3~\cite{raffin2021sb3}. Its output is a residual on the user's command: it is clipped to $[-1, 1]$, scaled by $R = (0.5, 0.5, 1.0)$, smoothed with an exponential moving average and added to the command $(v, 0, 0)$:
+Having this statement, it was decided to use two stacked policies. A fully functioning frozen policy that given a velocity command $(v_x, v_y, \mathrm{yaw})$ converts it to joint movement together with a CNN (\autoref{fig:cnn}) that reads the 64x64 RGB image together with a 6-number state (commanded speed, sine and cosine of the heading, previous action) and outputs corrections to $v_x$, $v_y$ and yaw. The whole network (CNN and the two heads) has 439 207 parameters and was trained with PPO~\cite{schulman2017ppo} in Stable-Baselines3~\cite{raffin2021sb3}. Its output is a residual on the user's command: it is clipped to $[-1, 1]$, scaled by $R = (0.5, 0.5, 1.0)$, smoothed with an exponential moving average and added to the command $(v, 0, 0)$:
 \begin{equation}
   c_t = (v, 0, 0) + r_t, \quad r_t = r_{t-1} + 0.5\,\big(R \odot \mathrm{clip}(\mu_t) - r_{t-1}\big)
   \label{eq:residual}
 \end{equation}
 
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{cnn_architecture.png}
+  \caption{Architecture of the steering policy. The image goes through the NatureCNN branch and is concatenated with the 6-number state before the actor and critic heads; the bottom row shows the steps outside the network that turn the action into joint targets. Dashed orange: layers trained in the fine-tune (Section~\ref{sec:actions}); red: the layers Grad-CAM is computed on.}
+  \label{fig:cnn}
+\end{figure}
+
 We therefore treat the object to explain as a multimodal regression model (image + state $\rightarrow$ continuous command correction) that acts in closed loop.
 
 \paragraph{Dataset}
-When it comes to defining what a dataset is defied with differs on traditional train-eval-test splits. This is specially true in reinforcement learning, where there is no fixed dataset: the simulator generates the data, and the layouts seen in training cannot be rebuilt. What we chose that splited these are different seeds that constitute validation, test and out of distribution (OOD) samples. \emph{Validation} uses seeds 1000--1019, already used during development, with 0/10/20/30 boxes. \emph{Test-ID} uses seeds from 2000 never seen before, 100 episodes for each of 10, 20 and 30 boxes; \emph{Test-ID-0} reuses them without boxes to measure what the policy does when there is nothing to avoid. Three \emph{out-of-distribution} (OOD) sets keep the Test-ID seeds and change defining featureres that might affect how the CNN behaives including blue boxes, a warm floor tint, and different lighting.
+When it comes to defining what a dataset is defied with differs on traditional train-eval-test splits. This is specially true in reinforcement learning, where there is no fixed dataset: the simulator generates the data, and the layouts seen in training cannot be rebuilt. What we chose that split these are different seeds that constitute validation, test and out of distribution (OOD) samples. \emph{Validation} uses seeds 1000--1019, already used during development, with 0/10/20/30 boxes. \emph{Test-ID} uses seeds from 2000 never seen before, 100 episodes for each of 10, 20 and 30 boxes; \emph{Test-ID-0} reuses them without boxes to measure what the policy does when there is nothing to avoid. Three \emph{out-of-distribution} (OOD) sets keep the Test-ID seeds and change defining features that might affect how the CNN behaves including blue boxes, a warm floor tint, and different lighting.
 
-We will usethe pretrained walker alone (no CNN correction) as a baseline, together with the policy fed a black or random-noise image as input. We sampled all data in simulation so no external dataset was employed, we logged state, raw action, velocity command, applied action, distance to the nearest obstacle and the robot pose step by step and the pox positions, sizes and outcome at episode end. We saved the camera output in every step of 20 episodes per set, leaving us with a 1330 episodes, including 120 episodes with images, containing 22740 images that have been published in the repository. \textcolor{red}{[TO DECIDE: dataset preprocessing (only the network's own: image divided by 255, channels first; state not normalised) and repository link, both required by the assignment]}
-
-\input{tables/evaluation}
+We will use the pretrained walker alone (no CNN correction) as a baseline, together with the policy fed a black or random-noise image as input. We sampled all data in simulation so no external dataset was employed, we logged state, raw action, velocity command, applied action, distance to the nearest obstacle and the robot pose step by step and the box positions, sizes and outcome at episode end. We saved the camera output in every step of 20 episodes per set, leaving us with a 1330 episodes, including 120 episodes with images, containing 22740 images that have been published in the repository. No preprocessing is applied beyond the network's own: the image is divided by 255 and reordered to channels first, and the state is not normalised. The dataset and the code are available at \url{https://github.com/JES0406/xai-g1-obstacle} (folder \texttt{data/rollouts}).
 
 \subsection{Explanation methods}
 Having the set of rules and pre-built models arranged, comes the decision on what XAI methods to use.
 
-On starters, the focus of our study consist of three measurements: raw action mean before the clip and the EMA ($\mu_{vx}$, $\mu_{vy}$) and the critic's value $V$. This is mainly due to dodging appearinga in two forms: braking ($\mu_{vx}$ drops) and reducing a constant push to the left that the policy applies all the time ($\mu_{vy} > 0$). Because some methods only shows positive evidence and $\mu_{vy}$ hardly ever changes sign, every map explains an oriented scalar: $s = -\mu_{vx}$ (evidence for braking) and $s = -\mu_{vy}$ (evidence for reducing the push).
+On starters, the focus of our study consist of three measurements: raw action mean before the clip and the EMA ($\mu_{vx}$, $\mu_{vy}$) and the critic's value $V$. This is mainly due to dodging appearing in two forms: braking ($\mu_{vx}$ drops) and reducing a constant push to the left that the policy applies all the time ($\mu_{vy} > 0$). Because some methods only shows positive evidence and $\mu_{vy}$ hardly ever changes sign, every map explains an oriented scalar: $s = -\mu_{vx}$ (evidence for braking) and $s = -\mu_{vy}$ (evidence for reducing the push).
 
 We divide the methods used in:
 
 \paragraph{Global}
-These methods aim to explain the overall behaivour accross the whole dataset reather than a single data point.
+These methods aim to explain the overall behaviour across the whole dataset rather than a single data point.
 
-On this type we decided to use: Group permutation importance, where one input group (image, user speed, heading, previous action) is replaced by the same group taken from a frame of another episode, and we measure the mean change of each output relative to its standard deviationover several permutation. This grouped approach ensures non credible circustances are less likelly to occur and thus less likelly to skew the results. Integrated Gradients by input group in which we study the share of the absolute IG attribution that goes to the image rather than the state, on 1757 frames stratified by distance to the nearest box.
+On this type we decided to use: Group permutation importance, where one input group (image, user speed, heading, previous action) is replaced by the same group taken from a frame of another episode, and we measure the mean change of each output relative to its standard deviation over several permutation. This grouped approach ensures non credible circumstances are less likely to occur and thus less likely to skew the results. Integrated Gradients by input group in which we study the share of the absolute IG attribution that goes to the image rather than the state, on 1757 frames stratified by distance to the nearest box.
 
 \paragraph{Local}
-These methods focus on the change in output of a sp\`ecific sample and average it on several of them. This types of explanation indicate how would something change in a region of the space but not how it is affected in a general way.
+These methods focus on the change in output of a specific sample and average it on several of them. This types of explanation indicate how would something change in a region of the space but not how it is affected in a general way.
 
 For this project we chose: Grad-CAM~\cite{selvaraju2017gradcam} on the last two convolutions, IG~\cite{sundararajan2017axiomatic} with a black and a blurred baseline image and occlusion with an 8$\times$8 patch filled with the mean colour, all implemented using Captum~\cite{kokhlikyan2020captum}. Frames are chosen automatically picking characteristic situations: just before braking, mid-avoidance, with no box in view, and just before a hit.
 
@@ -87,11 +92,25 @@ These methods study where in an input, the 64x64 image in this case, does a mode
 In this family we used q\textsubscript{RRA}~\cite{arras2020clevrxai}, that computes the fraction of the map's top-$|s|$ pixels that fall inside the box mask $s$; a random map scores $|s|/d$, so we report the ratio to that chance level.
 
 \paragraph{Sanity checks}
-Finaly we need to evasuluate how \emph{good} an explanation is. Sanity checks evaluate if the explanation used really depends on both the model and input used rather than only one or even noise.
+Finally we need to evaluate how \emph{good} an explanation is. Sanity checks evaluate if the explanation used really depends on both the model and input used rather than only one or even noise.
 
-For that we used a variety of methods: Cascading parameter randomisation~\cite{adebayo2018sanity} taking the Spearman coefficient and Structural Similarity Index Measure (SSIM) between original and randomised maps; remove and debias ROAD~\cite{rong2022road}, which removes the top-$p$\,\% pixels and uses a noisy linear imputation and measures $|\Delta s|$ relative to its standard deviation were a higher area under the curve means a more faithful ranking; agreement between methods, the simplest form of evaluation; Local Lipschitz estimale (q\textsubscript{LLE})~\cite{alvarezmelis2018robustness} and Average Sensitivity (q\textsubscript{AS})~\cite{yeh2019infidelity} under noise and brightness changes, keeping only perturbations that move the output by less than 0.1 standard deviations; and 1-pixel shifts, reported apart. Finally, a behaviour test in simulation where in every step of whole episode, the top-10\,\% Grad-CAM pixels are hidden before the policy sees the image, against a control that hides a region of the same shape elsewhere to compare if the selected region actually affects the overall outcome.
+For that we used a variety of methods: Cascading parameter randomisation~\cite{adebayo2018sanity} taking the Spearman coefficient and Structural Similarity Index Measure (SSIM) between original and randomised maps; remove and debias ROAD~\cite{rong2022road}, which removes the top-$p$\,\% pixels and uses a noisy linear imputation and measures $|\Delta s|$ relative to its standard deviation where a higher area under the curve means a more faithful ranking; agreement between methods, the simplest form of evaluation; Local Lipschitz estimate (q\textsubscript{LLE})~\cite{alvarezmelis2018robustness} and Average Sensitivity (q\textsubscript{AS})~\cite{yeh2019infidelity} under noise and brightness changes, keeping only perturbations that move the output by less than 0.1 standard deviations; and 1-pixel shifts, reported apart. Finally, a behaviour test in simulation where in every step of whole episode, the top-10\,\% Grad-CAM pixels are hidden before the policy sees the image, against a control that hides a region of the same shape elsewhere to compare if the selected region actually affects the overall outcome.
 
 \section{Results}\label{sec:results}
+When looking at the results of several XAI methods it is good to start by establishing the baseline results. The walker alone only succeeds in 20\,\% of the episodes and all its failures are by crashing, proving that the visual part is key to its success. An important note is that a solid black image derives in a policy that just does not move, fact that is instrumental to judging the XAI methods since some of them are sensible to the base assumption used.
+The base model the benchmark showed really good results, Test-ID success is 94\,\%, the same as on the validation seeds at 95\,\%, and its performance varies with the number of boxes present (\autoref{fig:density}). Full results: \autoref{tab:evaluation} and \autoref{tab:density} in \autoref{sec:annex}.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.75\linewidth]{success_by_density.png}
+  \caption{Success rate against the number of boxes for Test-ID, the three OOD looks and the walker alone (95\,\% Wilson intervals; points shifted sideways for legibility).}
+  \label{fig:density}
+\end{figure}
+
+What this baseline shows is that the visual aspect is key to a functioning model together with the sensitivity to strange, never seen cases that collapse the behaviour of the model like the black image, change of colors or lighting or has a bad behaviour when no boxes are present.
+
+In the following paragraphs we will go over the key results that each of the techniques gave us.
+
 \begin{figure}[t]
   \centering
   \includegraphics[width=\linewidth]{group_pfi.png}
@@ -106,6 +125,17 @@ For that we used a variety of methods: Cascading parameter randomisation~\cite{a
   \label{fig:ig}
 \end{figure}
 
+\paragraph{Global}
+\begin{itemize}
+  \item Grouped Permutation Importance. We clearly see that by changing the image we can determine it to be the most important feature by far. Permuting it changes both $\mu_{vx}$ and $\mu_{vy}$ by approximately one standard deviation \autoref{fig:pfi}. The user's commanded speed has almost no effect on the actions, on the contrary is the image that has less impact on the value. This leads us to think that there might be discrepancies between the actor and critic when it comes to calculating the value of an action in a specific state. The main culprit might be that the critic uses that speed for setting the reward but the actor is trained to not use it on the specific cases we studied. Heading and the previous action affect more significantly on $\mu_{vy}$ and $\mu_{vx}$ respectively.
+
+  \item Integrated Gradients by input group. The change of each output with respect to the baseline splits exactly into the contribution of each input group \autoref{fig:ig}. This method shows that braking near a box comes from the image and the previous action together (\autoref{tab:ig}, \autoref{sec:annex})
+  Between 0.5 and 1 m, $\mu_{vx}$ is below its baseline distributed on the image and previous action, with the image being about 2/3rds of the explanation. Leading us to think that part of the braking is carried over from one step to the next, as it would be expected.
+  When looking at signed contribution, the state is more important near the boxes. For $\mu_{vy}$ the image's share falls clearly on blurred and less evident on black baseline. The seems heading to be the input that gains most for dodging. When counting absolute attributions instead would give the image close to all the importance, mainly due to the difference in the number of input (64x64 against 6) between an image and an action. Finally, for the value, the heading dominates near the boxes and the user's speed far from them.
+\end{itemize}
+
+To sum up, both the global methods clearly agree on the prevalence of the image over the rest of the inputs, which is to be expected on  model mainly focused on computer vision.
+
 \begin{figure}[t]
   \centering
   \includegraphics[width=\linewidth]{local_maps_vx.png}
@@ -113,9 +143,36 @@ For that we used a variety of methods: Cascading parameter randomisation~\cite{a
   \label{fig:local}
 \end{figure}
 
-\input{tables/qrra}
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{local_maps_vy.png}
+  \caption{Local maps for $s=-\mu_{vy}$ (evidence for reducing the push to the left, i.e.\ dodging) on the same kind of frames. Positive evidence in orange; box outlines from the logged segmentation.}
+  \label{fig:local-vy}
+\end{figure}
 
-\writehere{Evaluation metrics and what they say about generalisation (Table~\ref{tab:evaluation}). Global findings (Figures~\ref{fig:pfi}, \ref{fig:ig}). Local maps and localisation (Figure~\ref{fig:local}, Table~\ref{tab:qrra}), including one success and one failure case. ($\approx$1.5 pages)}
+\paragraph{Local}
+As mentioned in Section~\ref{sec:methods} we specifically used key moments to study the behaviour of out model: just before braking, mid-avoidance, with no box in view and just before a hit.
+When analyzing what the explanation tells us, we decided to differentiate between $v_x$ and $v_y$. The $v_x$ maps show which regions of the image push the policy to brake (we explain $s = -\mu_{vx}$, so they highlight the evidence for slowing down). The $v_y$ maps show which regions make it reduce the constant push to the left it applies all the time, which is how it dodges sideways ($s = -\mu_{vy}$). Each figure shows a single frame per situation, so it illustrates the method rather than generalise.
+
+\begin{itemize}
+  \item Grad-CAM. This method only shows positive evidence, at the resolution of the layer it is computed on. In this case, 4$\times$4 cells on the last convolution (conv3) and 6$\times$6 on the one before (conv2), so the maps are coarse and the two layers may disagree. On the $v_x$ maps \autoref{fig:local}, the evidence for braking is clearest when a box is close. Just before braking, when the boxes are still small and far, the evidence is spread over the floor in front of the boxes and over the horizon rather than on the boxes themselves. A key showing is the fact that when no boxes are present, conv3 marks a band along the horizon as if the policy keeps looking at where obstacles would appear. On the $v_y$ maps the evidence is on the box the robot is about to pass mid-avoidance and before a hit, but with no box in view it falls on the robot's own arm, visible at the bottom of the image, which is a second possible spurious cue (\autoref{fig:local-vy}).
+
+  \item Occlusion. When applying this technique, we cover the image with an 8$\times$8 patch of a baseline, in this case, the mean colour and study, one position at a time, how much the explained output changes.This, unlike Grad-CAM, shows both signs and needs no gradients. The interpretation on this method we use orange and blue hues depending on if the explanation support or oppose the output (covering them makes the model go faster or slower).
+  Just before a hit, the strongest evidence for braking is the lower part of the nearest box, the part of the obstacle closest to the robot. Before braking, the evidence sits on the far boxes near the horizon and finally, with no box in view, the free floor straight ahead is blue, indicating a lack of braking. Occlusion is the method with the highest faithfulness in the sanity checks.
+
+  \item IG maps. This explanation method is the least readable by eye. By using a black baseline we are implicitly telling the model that the base output is to not move, thus a bad way to measure the model aimed to walk. The blurred baseline shows really scattered pixels that do not look instrumental to the model. This leads us to determine that IG works better when aggregated by input group.
+\end{itemize}
+
+To sum up, the local explanation methods, when applied to the visual part, that showed to be the most important, do well if the baseline is chosen with care.
+
+As an example of a success and a failure case, \autoref{fig:qrra-example} shows the same state, taken just before a hit, under the training look and with blue boxes. Under the training look the Grad-CAM maps for braking and for dodging sit on the box and the policy brakes. With blue boxes the box no longer draws the evidence, the dodging map falls completely outside it, and the policy speeds up and pushes even harder to the left, the behaviour behind the collisions of Section~\ref{sec:actions}.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.8\linewidth]{qrra_example.png}
+  \caption{One logged Test-ID state just before a hit, re-rendered under each look, with the Grad-CAM (conv2) maps for braking and dodging and their q\textsubscript{RRA} against the box mask (chance here $\approx 0.21$, as the box is large). Clearest of the 44 re-rendered states whose box covers at least 5\,\% of the image; illustrative, not representative.}
+  \label{fig:qrra-example}
+\end{figure}
 
 \section{Actions and insights}\label{sec:actions}
 \begin{figure}[t]
@@ -127,14 +184,89 @@ For that we used a variety of methods: Cascading parameter randomisation~\cite{a
 
 \input{tables/before_after}
 
-\writehere{Diagnosis from the paired re-renders (Figure~\ref{fig:pairs}); the two test-time interventions and what they prove causally; the fine-tune result (Table~\ref{tab:before-after}); recommendation for the stakeholder. ($\approx$1 page)}
+While having an explanation of how a model works is key to understand its inner workings, it's applying that knowledge that really gives value to the field of XAI.
+
+We can differentiate three actions to apply the explanations obtained to the model: recolouring the boxes, normalising the floor and fine-tuning the model. The first two come straight from the diagnosis of the re-rendered pairs \autoref{fig:pairs}, and all three are compared on the same seeds in \autoref{tab:before-after}.
+
+\subsection{Recolour the blue boxes}
+The model was trained only on red boxes and it collapsed when we made the boxes blue: the pairs show that its maps leave the obstacle and the robot walks into it. To fix this, we kept the boxes blue in the scene, but we identify the box pixels in the image by their colour, since they are the only strongly saturated ones (saturation above 0.7), and change their hue to the training red, keeping their saturation and brightness, before the policy sees it. This simple rule misses the darkest face of the boxes, but it is enough for the model to recover its performance (\autoref{fig:interventions}).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.75\linewidth]{intervention_examples.png}
+  \caption{The two test-time interventions on one logged Test-ID state (the one of \autoref{fig:qrra-example}). Columns: training look, OOD look, pixels the rule changes (orange) and the image the policy receives. Top: strongly saturated pixels take the training red hue; the darkest box face stays blue. Bottom: dark, unsaturated pixels (the floor) are brought to the mean Test-ID floor colour; a thin line at the horizon is caught as floor.}
+  \label{fig:interventions}
+\end{figure}
+
+\subsection{Normalise the floor}
+Another OOD look we tried was a tinted floor. Here the pairs show the opposite problem: the policy still sees the boxes but brakes too much. Similarly to the boxes, by bringing the floor back to the expected colour before the policy sees it, we regain the performance lost without changing the floor nor the model.
+
+Neither fix hurts the robot on the training look. Since changing only the colour brings the performance back, this also confirms what the explanations suggested: the colour was the cause of both failures.
+
+
+\subsection{Fine-tune the CNN}
+The final action we tried was fine-tuning the full CNN, including its own fully connected layer, while the state branch and the actor and critic heads stayed frozen, on randomised looks for 1.5 million steps (remember that in RL we do not have epochs but individual time steps that constitute episodes). Contrary to what was expected, the model was unable to regain the performance: it lost performance on the training look and with blue boxes, stayed the same under lighting, and collapsed with the floor tint, where it went from slowing down to hitting the boxes. This is a single fine-tuning run with one budget and learning rate, so it shows that this attempt failed, not that fine-tuning cannot work.
+
+What we can conclude from these results is that sometimes it's better to stop and carefully study what is hindering us instead of reaching for the default solution and seeing what sticks. The option that we would have chosen before the study (fine-tuning) backfired, while the informed approaches fixed the problems.
+
+These fixes only work for shifts we already know about, so they are a patch rather than real robustness. Before moving the robot from simulation to the real world, we would recommend controlling the colours the camera sees or retraining properly with varied looks, and checking the result again with the same explanation pipeline.
 
 \section{Discussion}\label{sec:discussion}
-\input{tables/sanity}
 
-\writehere{Sanity checks (Table~\ref{tab:sanity}) and what they imply for trusting each method; faithfulness vs plausibility~\cite{jain2019attention,jacovi2020faithfulness}; IG baseline sensitivity; contrastive vs non-contrastive references; attribution on a high-level action in a hierarchical controller; temporal credit; OOD ablations vs permutation; how a stakeholder could over-trust a heatmap; sim-to-real gap; limitations and future work. ($\approx$1--1.5 pages)}
+After designing the experiments, running them, analyze the results and acting upon them, we ask ourselves, which of these XAI methods we trust and why. To do that, we apply what are called, sanity checks, different small experiments whose aim is to analyze and compare the XAI methods using several metrics.
+
+First measurement we look on, is whether the method actually depends on the model used or if it gathers its information elsewhere. For that, we measure the different methods when applied to a randomized action head and a fully randomized model. This measurement can only be performed by local methods. As seen in the \autoref{tab:sanity} in annex, we can conclude that Grad-CAM is fully sensitive to this change, occlusion needs the whole network to be random and IG fails when we apply the blurry baseline, and partially fail when using the black baseline.
+
+The original test~\cite{adebayo2018sanity} also randomises the labels but due to the lack of labels in RL, only the weights are randomised. This test is not the normal Model Consistency (q\textsubscript{MC}), here, the weights are destroyed and a good explanation should change its output.
+
+Next method is ranking the different methods on their faithfulness, whether if we change what the model finds important, the output changes. We adapted ROAD~\cite{rong2022road} to a continuous output: instead of counting the predictions that do not change, we measure how much the output moves, so a higher AUC means a more faithful method. Again, looking at the \autoref{tab:sanity}, we see that the AUC rank the models as: occlusion, IG (blur baseline), Grad-CAM and IG (black baseline). All these methods beat the random removal by an order of magnitude, which suffices to conclude that all these methods are faithful.
+
+Furthermore, the behaviour test checks faithfulness on the task itself: hiding at every step the 10\,\% of pixels Grad-CAM finds most relevant drops success from 98 to 75\,\% and raises the hits from 2 to 25\,\%, while hiding a region of the same shape elsewhere keeps 94\,\% (McNemar $p = 0.006$). The pixels Grad-CAM marks are the ones the policy uses to avoid the boxes.
+
+One key way to determine whether XAI methods are actually helping without having a high understanding on what is being measured is if all of them tend to agree and share the RoI. As expected, IG and occlusion (which look at individual pixels against a baseline) agree while differing with Grad-CAM. This is not that they say different results but rather that we need to take into account all the different methods since all have strengths and weaknesses.
+
+Next, we studied the robustness of the methods. Generally, we would like small differences to have small impacts on the results, by applying changes in lighting and noise perturbation that change the models output up to 0.1 std. Using the percentage of the map change we can conclude that IG and occlusion are quite robust and Grad-CAM passes the test but with a higher total change. When shifting the image by a single pixel is a different story: the output moves only about 0.1 standard deviations, but every map changes by 44 to 117\,\% (occlusion the least, IG the most). The first convolution has a stride of 4, so a one-pixel shift changes what each filter sees. This means the explanations of this network would not survive a vibrating real camera, even where its behaviour does.
+
+When looking at if the maps actually correlate with points we consider important, like we mentioned in the previous chapter, we used q\textsubscript{RRA}. The results on the different methods are shown in \autoref{tab:qrra}. This comparison is done over a random selection as a baseline. We see in both \autoref{fig:qrra-example} that on Grad-CAM, the share of the most relevant pixels that fall inside the box (q\textsubscript{RRA}) is quite high so we can assume that the explanation is correct on localization. This means that the explanation works as we expected but it might not be loyal to the model. Under the blue boxes the localisation of $\mu_{vy}$ collapses which matches the collisions of Section~\ref{sec:actions}.
+
+The sanity checks act on per-frame pixel maps, so they only apply to the local methods. The global methods were checked in their own metrics. The completeness error of IG stays below 1\,\% (median) and 2\,\% (90th percentile), IG was run with two baselines, and the permutation importance uses 10 repeats with confidence intervals. Both global methods also agree with the black and noise baselines and with the interventions of Section~\ref{sec:actions}: the image dominates.
+
+To sum up, we would show the stakeholder Grad-CAM, the only method confirmed in closed loop, and occlusion, the most faithful and stable one, always next to their sanity checks. We would not trust IG maps frame by frame: with a blur baseline they do not depend on the model, and with a black baseline they are the least faithful.
+
+\subsection{Caveats}
+
+\emph{Baselines.} For this policy a black image means ``stop'', so IG with a black baseline explains the difference between walking and stopping, along a path of images that never occur~\cite{sundararajan2017axiomatic}; changing the baseline changes the results. Likewise, the black and noise images are out-of-distribution ablations, while permutation keeps each group's distribution but breaks the dependence between groups. The clearest example, a previous action is the clipped action of the previous frame, so a permuted frame is not fully realistic either.
+
+\emph{Plausible does not mean faithfulness.} A map that points to the box is plausible, but only ROAD and the behaviour test show it is faithful~\cite{jain2019attention,jacovi2020faithfulness}; without them, the maps invite rationalisation. This means that we need to be picky when trusting a plausible map instead of diligently checking them.
+
+We limited our scope to the visual component of the whole model, and the different attributions, explain the CNN's action, not the walking policy below it, and the clip and the smoothing are outside the network the map explains a value that has no effect. Each map is also per frame, while the action at time $t$ shapes the next images and comes back as the previous action, so credit over time is not captured.
+
+\subsection{Limitations and future work}
+
+Finally, we need to take into account the scope of this project. We studied one trained policy in one simulator with a $64\times64$ images and a set of OOD changes chosen by us and the fine-tune was a single short run.
+On the topic of reproducibility, the closed loop and non deterministic physics of the simulator makes it so when we did a full rerun, every rate fell inside its 95\,\% interval but not bit for bit. A possible extension over this project would be a retrain from scratch with visual randomisation and repeat the same pairs and behaviour test, add a depth or segmentation input, study attribution over a whole manoeuvre instead of a single frame, and test the policy with a real camera.
 
 \clearpage   % place every pending figure and table before the references
 \bibliographystyle{plainnat}
 \bibliography{references}
+
+\clearpage
+\appendix
+\section{Annex: full numerical results}\label{sec:annex}
+Every number behind the qualitative reading of \autoref{sec:results} and the sanity checks of \autoref{sec:discussion}. The tables are generated from \texttt{results/} by the script \texttt{make\_report\_tables.py} in \texttt{scripts/}.
+
+\input{tables/evaluation}
+\input{tables/density}
+\input{tables/pfi}
+\input{tables/ig}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{ig_abs_vs_net_blur.png}
+  \caption{Image share of the Integrated Gradients attribution counted by absolute attributions and by net (signed) contribution per input group, against distance to the nearest box (blur baseline).}
+  \label{fig:ig-net}
+\end{figure}
+
+\input{tables/qrra}
+\input{tables/sanity}
 \end{document}

@@ -1,17 +1,22 @@
 \begin{table}[t]
 \centering\small
-\caption{Localisation: q\textsubscript{RRA} divided by the random-map reference $|s|/d$ ($-\mu_{vx}$, 500 frames per set). 1 = chance.}
+\caption{Localisation: q\textsubscript{RRA} divided by the random-map reference $|s|/d$ (500 box-visible frames per set). 1 = chance.}
 \label{tab:qrra}
 \resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
-\begin{tabular}{lrrrr}
+\begin{tabular}{llrrrr}
 \toprule
-Method & Test-ID & Blue boxes & Floor tint & Lighting \\
+Output & Method & Test-ID & Blue boxes & Floor tint & Lighting \\
 \midrule
-Grad-CAM conv3 & 3.47 & 2.53 & 3.26 & 3.16 \\
-Grad-CAM conv2 & 3.08 & 3.13 & 3.44 & 2.66 \\
-IG (black) & 2.29 & 2.38 & 2.36 & 2.60 \\
-IG (blur) & 3.55 & 2.69 & 3.54 & 3.91 \\
-Occlusion & 3.20 & 2.34 & 2.67 & 3.99 \\
+$-\mu_{vx}$ (braking) & Grad-CAM conv3 & 3.47 & 2.53 & 3.26 & 3.16 \\
+ & Grad-CAM conv2 & 3.08 & 3.13 & 3.44 & 2.66 \\
+ & IG (black) & 2.29 & 2.38 & 2.36 & 2.60 \\
+ & IG (blur) & 3.55 & 2.69 & 3.54 & 3.91 \\
+ & Occlusion & 3.20 & 2.34 & 2.67 & 3.99 \\
+$-\mu_{vy}$ (dodging) & Grad-CAM conv3 & 3.13 & 1.74 & 3.42 & 2.20 \\
+ & Grad-CAM conv2 & 3.56 & 1.44 & 4.05 & 3.27 \\
+ & IG (black) & 2.72 & 2.91 & 2.58 & 2.86 \\
+ & IG (blur) & 3.86 & 2.89 & 4.00 & 4.36 \\
+ & Occlusion & 3.71 & 2.66 & 3.21 & 3.80 \\
 \bottomrule
 \end{tabular}}
 \end{table}

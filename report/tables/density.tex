@@ -1,0 +1,20 @@
+\begin{table}[t]
+\centering\small
+\caption{Success \% by number of boxes, 95\,\% Wilson intervals.}
+\label{tab:density}
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
+\begin{tabular}{lllll}
+\toprule
+Set & 0 boxes & 10 boxes & 20 boxes & 30 boxes \\
+\midrule
+Validation (seeds 1000+) & 100 [84, 100] & 100 [84, 100] & 100 [84, 100] & 85 [64, 95] \\
+Test-ID (new layouts) & -- & 98 [93, 99] & 99 [95, 100] & 84 [76, 90] \\
+OOD: blue boxes & -- & 91 [84, 95] & 64 [54, 73] & 30 [22, 40] \\
+OOD: floor tint & -- & 96 [90, 98] & 80 [71, 87] & 36 [27, 46] \\
+OOD: lighting & -- & 98 [93, 99] & 93 [86, 97] & 87 [79, 92] \\
+Baseline: walker only & -- & 47 [26, 69] & 12 [3, 34] & 0 [0, 18] \\
+Baseline: black image & -- & 0 [0, 18] & 0 [0, 18] & 0 [0, 18] \\
+Baseline: noise image & -- & 41 [22, 64] & 18 [6, 41] & 6 [1, 27] \\
+\bottomrule
+\end{tabular}}
+\end{table}
